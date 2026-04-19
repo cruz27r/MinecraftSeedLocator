@@ -42,23 +42,23 @@ HARD_STRUCTURE_CONDITIONS = [
 ]
 
 HARD_BIOME_CONDITIONS = [
-    # (label,             biome_id,      radius_blocks)
-    ("Plains at spawn",   PLAINS,        300),
-    ("Jungle",            JUNGLE,        800),
-    ("Dark Forest",       DARK_FOREST,   800),
-    ("Cherry Grove",      CHERRY_GROVE,  1000),
-    ("Jagged Peaks",      JAGGED_PEAKS,  1200),
-    ("Snowy Slopes",      SNOWY_SLOPES,  1200),
+    # (label,             biome_id,      radius_blocks, center)
+    ("Plains at spawn",   PLAINS,        300,           "spawn"),
+    ("Jungle",            JUNGLE,        800,           "origin"),
+    ("Dark Forest",       DARK_FOREST,   800,           "origin"),
+    ("Cherry Grove",      CHERRY_GROVE,  1000,          "origin"),
+    ("Jagged Peaks",      JAGGED_PEAKS,  1200,          "origin"),
+    ("Snowy Slopes",      SNOWY_SLOPES,  1200,          "origin"),
 ]
 
 # --- Soft conditions (score-based; seeds that pass more rank higher) ---
 SOFT_BIOME_CONDITIONS = [
-    # (label,             biome_id,      radius_blocks)
-    ("Desert",            DESERT,        1500),
-    ("Badlands",          BADLANDS,      1500),
-    ("Swamp",             SWAMP,         1500),
-    ("Mangrove Swamp",    MANGROVE_SWAMP,1500),
-    ("Taiga",             TAIGA,         1200),
+    # (label,             biome_id,      radius_blocks, center)
+    ("Desert",            DESERT,        1500,          "origin"),
+    ("Badlands",          BADLANDS,      1500,          "origin"),
+    ("Swamp",             SWAMP,         1500,          "origin"),
+    ("Mangrove Swamp",    MANGROVE_SWAMP,1500,          "origin"),
+    ("Taiga",             TAIGA,         1200,          "origin"),
 ]
 
 # Biome sampling step in blocks — smaller = more accurate but slower.
@@ -79,9 +79,52 @@ CHUNKBASE_URL = (
 )
 
 
+def check_biome_conditions(
+    gen: Generator,
+    conditions: list[tuple[str, int, int, str]],
+    step: int,
+    centers: dict[str, tuple[int, int]],
+) -> tuple[int, list[str]]:
+    found_mask = 0
+    found_labels: list[str] = []
+
+    origin_indexes = [i for i, condition in enumerate(conditions) if condition[3] == "origin"]
+    if origin_indexes:
+        origin_found = gen.check_biomes(
+            [conditions[i][1] for i in origin_indexes],
+            [conditions[i][2] for i in origin_indexes],
+            step,
+        )
+        for bit, index in enumerate(origin_indexes):
+            if origin_found & (1 << bit):
+                found_mask |= 1 << index
+                found_labels.append(conditions[index][0])
+
+    for index, (label, biome_id, radius, center_name) in enumerate(conditions):
+        if center_name == "origin":
+            continue
+        center_x, center_z = centers[center_name]
+        for dx in range(-radius, radius + 1, step):
+            for dz in range(-radius, radius + 1, step):
+                if dx * dx + dz * dz > radius * radius:
+                    continue
+                if gen.get_biome(center_x + dx, center_z + dz) != biome_id:
+                    continue
+                found_mask |= 1 << index
+                found_labels.append(label)
+                break
+            else:
+                continue
+            break
+
+    return found_mask, found_labels
+
+
 def check_seed(gen: Generator, seed: int) -> dict | None:
     gen.apply_seed(seed)
-    result = {"seed": seed, "structures": {}, "soft_passed": []}
+    spawn = gen.get_spawn()
+    centers = {"origin": (0, 0), "spawn": spawn}
+    result = {"seed": seed, "spawn": spawn, "structures": {}, "soft_passed": []}
 
     # 1. Hard structure conditions (cheap, check first for early exit)
     for label, radius, finder_key in HARD_STRUCTURE_CONDITIONS:
@@ -97,20 +140,17 @@ def check_seed(gen: Generator, seed: int) -> dict | None:
             result["structures"]["Stronghold"] = strongholds[0]
 
     # 2. Hard biome conditions
-    hard_biome_ids  = [b[1] for b in HARD_BIOME_CONDITIONS]
-    hard_biome_rads = [b[2] for b in HARD_BIOME_CONDITIONS]
     hard_mask = (1 << len(HARD_BIOME_CONDITIONS)) - 1
-    found_mask = gen.check_biomes(hard_biome_ids, hard_biome_rads, BIOME_SAMPLE_STEP)
+    found_mask, _ = check_biome_conditions(
+        gen, HARD_BIOME_CONDITIONS, BIOME_SAMPLE_STEP, centers
+    )
     if found_mask & hard_mask != hard_mask:
         return None
 
     # 3. Soft biome conditions
-    soft_biome_ids  = [b[1] for b in SOFT_BIOME_CONDITIONS]
-    soft_biome_rads = [b[2] for b in SOFT_BIOME_CONDITIONS]
-    soft_found = gen.check_biomes(soft_biome_ids, soft_biome_rads, BIOME_SAMPLE_STEP)
-    soft_passed = [SOFT_BIOME_CONDITIONS[i][0]
-                   for i in range(len(SOFT_BIOME_CONDITIONS))
-                   if soft_found & (1 << i)]
+    _, soft_passed = check_biome_conditions(
+        gen, SOFT_BIOME_CONDITIONS, BIOME_SAMPLE_STEP, centers
+    )
     if len(soft_passed) < MIN_SOFT_CONDITIONS:
         return None
 
@@ -123,6 +163,7 @@ def format_result(r: dict) -> str:
     lines = [
         f"SEED: {seed}",
         f"  Chunkbase: {CHUNKBASE_URL.format(seed=seed)}",
+        f"  Spawn: x={r['spawn'][0]}, z={r['spawn'][1]}",
     ]
     for name, pos in r["structures"].items():
         lines.append(f"  {name}: x={pos[0]}, z={pos[1]}")

@@ -1,9 +1,0 @@
-# Scan 0–1000 started 2026-04-19 13:36:13
-
-# Scan 0–100000 started 2026-04-19 13:36:41
-
-SEED: 61256
-  Chunkbase: https://www.chunkbase.com/apps/seed-map#seed=61256&platform=java_1_21_9&dimension=overworld&showBiomes=true&pois=Sp
-  Village: x=64, z=-160
-  Stronghold: x=1492, z=-140
-  Soft biomes found: Desert, Badlands, Swamp, Taiga
