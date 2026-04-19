@@ -63,7 +63,7 @@ SOFT_BIOME_CONDITIONS = [
 
 # Biome sampling step in blocks — smaller = more accurate but slower.
 # 48 is a good balance for radii up to 1500.
-BIOME_SAMPLE_STEP = 48
+BIOME_SAMPLE_STEP = 96
 
 # Minimum soft conditions to pass (0 = record all hard-passing seeds regardless)
 MIN_SOFT_CONDITIONS = 3
