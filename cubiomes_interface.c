@@ -62,6 +62,32 @@ uint32_t cb_check_biomes(void *handle, const int *biome_ids, const int *radii,
     return found;
 }
 
+/* Batch biome check around an arbitrary center point. */
+uint32_t cb_check_biomes_centered(void *handle, const int *biome_ids, const int *radii,
+                                  int count, int step, int center_x, int center_z) {
+    uint32_t found = 0;
+    uint32_t all   = (count >= 32) ? 0xFFFFFFFF : ((1u << count) - 1);
+
+    int max_r = 0;
+    for (int i = 0; i < count; i++)
+        if (radii[i] > max_r) max_r = radii[i];
+
+    for (int x = -max_r; x <= max_r; x += step) {
+        for (int z = -max_r; z <= max_r; z += step) {
+            if (found == all) return found;
+            int biome = cb_get_biome(handle, center_x + x, center_z + z);
+            for (int i = 0; i < count; i++) {
+                if (found & (1u << i)) continue;
+                if (biome != biome_ids[i]) continue;
+                int r = radii[i];
+                if ((long long)x*x + (long long)z*z <= (long long)r*r)
+                    found |= (1u << i);
+            }
+        }
+    }
+    return found;
+}
+
 /* ---- Spawn position ---- */
 
 void cb_get_spawn(void *handle, int *out_x, int *out_z) {
@@ -98,6 +124,40 @@ int cb_find_village(void *handle, int mc, uint64_t seed,
         }
     }
     return 0;
+}
+
+/* ---- Generic structure finder ---- */
+
+int cb_find_structures(void *handle, int mc, uint64_t seed,
+                       int structure_type, int radius_blocks, int max_count,
+                       int *out_xs, int *out_zs) {
+    StructureConfig sconf;
+    Generator *g = (Generator*) handle;
+    int found = 0;
+
+    if (!getStructureConfig(structure_type, mc, &sconf))
+        return 0;
+
+    int region_blocks = sconf.regionSize * 16;
+    int reg_range = (radius_blocks / region_blocks) + 2;
+
+    for (int rx = -reg_range; rx <= reg_range && found < max_count; rx++) {
+        for (int rz = -reg_range; rz <= reg_range && found < max_count; rz++) {
+            Pos p;
+            if (!getStructurePos(structure_type, mc, seed, rx, rz, &p))
+                continue;
+            long long dx = p.x, dz = p.z;
+            if (dx*dx + dz*dz > (long long) radius_blocks * radius_blocks)
+                continue;
+            if (!isViableStructurePos(structure_type, g, p.x, p.z, 0))
+                continue;
+            out_xs[found] = p.x;
+            out_zs[found] = p.z;
+            found++;
+        }
+    }
+
+    return found;
 }
 
 /* ---- Stronghold finder ---- */

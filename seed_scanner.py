@@ -15,7 +15,10 @@ import time
 from cubiomes_py import (
     Generator, MC_1_21_1,
     PLAINS, DESERT, TAIGA, SWAMP, JUNGLE, DARK_FOREST,
-    BADLANDS, SNOWY_SLOPES, JAGGED_PEAKS, MANGROVE_SWAMP, CHERRY_GROVE,
+    BADLANDS, SNOWY_SLOPES, JAGGED_PEAKS, STONY_PEAKS,
+    MANGROVE_SWAMP, CHERRY_GROVE, PALE_GARDEN, SNOWY_PLAINS,
+    VILLAGE, DESERT_PYRAMID, JUNGLE_TEMPLE, SWAMP_HUT,
+    MONUMENT, MANSION, ANCIENT_CITY, TRIAL_CHAMBERS,
 )
 
 # =============================================================================
@@ -26,7 +29,7 @@ MC_VERSION = MC_1_21_1
 
 # Scan range (inclusive). Override with --start / --end CLI flags.
 DEFAULT_SEED_START = 0
-DEFAULT_SEED_END   = 10_000_000
+DEFAULT_SEED_END   = 100_000
 
 # Output file
 RESULTS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "results.txt")
@@ -35,37 +38,54 @@ RESULTS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "results
 PROGRESS_INTERVAL = 10
 
 # --- Hard conditions (ALL must pass for a seed to be recorded) ---
+# Only Village is a hard structure requirement — everything else is soft.
 HARD_STRUCTURE_CONDITIONS = [
-    # (label,             radius_blocks, finder_key)
-    ("Village",           200,           "village"),
-    ("Stronghold",        1500,          "stronghold"),
+    # (label,       radius_blocks, structure_type, min_count, max_count)
+    ("Village",     300,           VILLAGE,        1,         1),
 ]
 
+# ALL 4 biomes must be within the SAME 300-block radius of spawn.
+# This guarantees they are adjacent/touching near spawn — not spread out in opposite directions.
+# If jungle, dark forest, and snowy peaks are all ≤300 blocks from plains spawn,
+# they must share borders near that same point.
 HARD_BIOME_CONDITIONS = [
-    # (label,             biome_id,      radius_blocks, center)
-    ("Plains at spawn",   PLAINS,        300,           "spawn"),
-    ("Jungle",            JUNGLE,        800,           "origin"),
-    ("Dark Forest",       DARK_FOREST,   800,           "origin"),
-    ("Cherry Grove",      CHERRY_GROVE,  1000,          "origin"),
-    ("Jagged Peaks",      JAGGED_PEAKS,  1200,          "origin"),
-    ("Snowy Slopes",      SNOWY_SLOPES,  1200,          "origin"),
+    # (label,                       biome_id,     radius_blocks, center)
+    ("Plains at spawn",             PLAINS,       80,            "spawn"),
+    ("Jungle adjacent (≤300)",      JUNGLE,       300,           "spawn"),
+    ("Dark Forest adjacent (≤300)", DARK_FOREST,  300,           "spawn"),
+    ("Snowy Peaks adjacent (≤350)", JAGGED_PEAKS, 350,           "spawn"),
 ]
 
-# --- Soft conditions (score-based; seeds that pass more rank higher) ---
+# --- Soft conditions — the more that pass, the better the seed ---
+SOFT_STRUCTURE_CONDITIONS = [
+    # (label,            radius_blocks, structure_type, min_count, max_count)
+    ("Jungle Temple",    2500,          JUNGLE_TEMPLE,  1,         3),
+    ("Ancient City",     3000,          ANCIENT_CITY,   1,         3),
+    ("Mansion",          6000,          MANSION,        1,         2),
+    ("Trial Chambers",   2500,          TRIAL_CHAMBERS, 1,         3),
+    ("Desert Pyramid",   2500,          DESERT_PYRAMID, 1,         3),
+    ("Monument",         3000,          MONUMENT,       1,         2),
+]
+
 SOFT_BIOME_CONDITIONS = [
-    # (label,             biome_id,      radius_blocks, center)
-    ("Desert",            DESERT,        1500,          "origin"),
-    ("Badlands",          BADLANDS,      1500,          "origin"),
-    ("Swamp",             SWAMP,         1500,          "origin"),
-    ("Mangrove Swamp",    MANGROVE_SWAMP,1500,          "origin"),
-    ("Taiga",             TAIGA,         1200,          "origin"),
+    # (label,            biome_id,       radius_blocks, center)
+    ("Snowy Slopes",     SNOWY_SLOPES,   600,           "spawn"),
+    ("Stony Peaks",      STONY_PEAKS,    800,           "spawn"),
+    ("Cherry Grove",     CHERRY_GROVE,   1200,          "spawn"),
+    ("Desert",           DESERT,         2000,          "spawn"),
+    ("Badlands",         BADLANDS,       2000,          "spawn"),
+    ("Swamp",            SWAMP,          2000,          "spawn"),
+    ("Mangrove Swamp",   MANGROVE_SWAMP, 2000,          "spawn"),
+    ("Taiga",            TAIGA,          1500,          "spawn"),
+    ("Pale Garden",      PALE_GARDEN,    2000,          "spawn"),
+    ("Snowy Plains",     SNOWY_PLAINS,   1500,          "spawn"),
 ]
 
-# Biome sampling step in blocks — smaller = more accurate but slower.
-# 48 is a good balance for radii up to 1500.
-BIOME_SAMPLE_STEP = 96
+# Sampling step — 32 blocks catches small biome pockets in the tight 300-block intersection zone.
+# Larger step misses biomes that only appear in narrow strips between others.
+BIOME_SAMPLE_STEP = 32
 
-# Minimum soft conditions to pass (0 = record all hard-passing seeds regardless)
+# Need at least this many soft conditions (structures + biomes combined) to record.
 MIN_SOFT_CONDITIONS = 3
 
 # =============================================================================
@@ -88,34 +108,31 @@ def check_biome_conditions(
     found_mask = 0
     found_labels: list[str] = []
 
-    origin_indexes = [i for i, condition in enumerate(conditions) if condition[3] == "origin"]
-    if origin_indexes:
-        origin_found = gen.check_biomes(
-            [conditions[i][1] for i in origin_indexes],
-            [conditions[i][2] for i in origin_indexes],
-            step,
+    grouped_indexes: dict[str, list[int]] = {}
+    for index, (_, _, _, center_name) in enumerate(conditions):
+        grouped_indexes.setdefault(center_name, []).append(index)
+
+    for center_name, indexes in grouped_indexes.items():
+        center_x, center_z = centers[center_name]
+        center_found = (
+            gen.check_biomes(
+                [conditions[i][1] for i in indexes],
+                [conditions[i][2] for i in indexes],
+                step,
+            )
+            if center_name == "origin"
+            else gen.check_biomes_centered(
+                [conditions[i][1] for i in indexes],
+                [conditions[i][2] for i in indexes],
+                center_x,
+                center_z,
+                step,
+            )
         )
-        for bit, index in enumerate(origin_indexes):
-            if origin_found & (1 << bit):
+        for bit, index in enumerate(indexes):
+            if center_found & (1 << bit):
                 found_mask |= 1 << index
                 found_labels.append(conditions[index][0])
-
-    for index, (label, biome_id, radius, center_name) in enumerate(conditions):
-        if center_name == "origin":
-            continue
-        center_x, center_z = centers[center_name]
-        for dx in range(-radius, radius + 1, step):
-            for dz in range(-radius, radius + 1, step):
-                if dx * dx + dz * dz > radius * radius:
-                    continue
-                if gen.get_biome(center_x + dx, center_z + dz) != biome_id:
-                    continue
-                found_mask |= 1 << index
-                found_labels.append(label)
-                break
-            else:
-                continue
-            break
 
     return found_mask, found_labels
 
@@ -126,18 +143,17 @@ def check_seed(gen: Generator, seed: int) -> dict | None:
     centers = {"origin": (0, 0), "spawn": spawn}
     result = {"seed": seed, "spawn": spawn, "structures": {}, "soft_passed": []}
 
-    # 1. Hard structure conditions (cheap, check first for early exit)
-    for label, radius, finder_key in HARD_STRUCTURE_CONDITIONS:
-        if finder_key == "village":
-            pos = gen.find_village(seed, radius)
-            if pos is None:
-                return None
-            result["structures"]["Village"] = pos
-        elif finder_key == "stronghold":
-            strongholds = gen.find_strongholds(seed, radius, max_count=1)
-            if not strongholds:
-                return None
-            result["structures"]["Stronghold"] = strongholds[0]
+    # 1. Hard structure conditions
+    for label, radius, structure_type, min_count, max_count in HARD_STRUCTURE_CONDITIONS:
+        positions = (
+            [gen.find_village(seed, radius)]
+            if structure_type == VILLAGE
+            else gen.find_structures(structure_type, seed, radius, max_count=max_count)
+        )
+        positions = [pos for pos in positions if pos is not None]
+        if len(positions) < min_count:
+            return None
+        result["structures"][label] = positions
 
     # 2. Hard biome conditions
     hard_mask = (1 << len(HARD_BIOME_CONDITIONS)) - 1
@@ -147,10 +163,20 @@ def check_seed(gen: Generator, seed: int) -> dict | None:
     if found_mask & hard_mask != hard_mask:
         return None
 
-    # 3. Soft biome conditions
-    _, soft_passed = check_biome_conditions(
+    # 3. Soft structure conditions
+    soft_passed = []
+    for label, radius, structure_type, min_count, max_count in SOFT_STRUCTURE_CONDITIONS:
+        positions = gen.find_structures(structure_type, seed, radius, max_count=max_count)
+        if len(positions) >= min_count:
+            result["structures"][label] = positions
+            soft_passed.append(label)
+
+    # 4. Soft biome conditions
+    _, soft_biomes = check_biome_conditions(
         gen, SOFT_BIOME_CONDITIONS, BIOME_SAMPLE_STEP, centers
     )
+    soft_passed.extend(soft_biomes)
+
     if len(soft_passed) < MIN_SOFT_CONDITIONS:
         return None
 
@@ -165,8 +191,10 @@ def format_result(r: dict) -> str:
         f"  Chunkbase: {CHUNKBASE_URL.format(seed=seed)}",
         f"  Spawn: x={r['spawn'][0]}, z={r['spawn'][1]}",
     ]
-    for name, pos in r["structures"].items():
-        lines.append(f"  {name}: x={pos[0]}, z={pos[1]}")
+    for name, positions in r["structures"].items():
+        for idx, pos in enumerate(positions, start=1):
+            suffix = f" #{idx}" if len(positions) > 1 else ""
+            lines.append(f"  {name}{suffix}: x={pos[0]}, z={pos[1]}")
     if r["soft_passed"]:
         lines.append(f"  Soft biomes found: {', '.join(r['soft_passed'])}")
     lines.append("")
@@ -186,7 +214,8 @@ def main():
     print(f"Scanning seeds {seed_start:,} → {seed_end:,} ({total:,} seeds)")
     print(f"Hard structures: {[c[0] for c in HARD_STRUCTURE_CONDITIONS]}")
     print(f"Hard biomes:     {[c[0] for c in HARD_BIOME_CONDITIONS]}")
-    print(f"Soft biomes:     {[c[0] for c in SOFT_BIOME_CONDITIONS]} (need {MIN_SOFT_CONDITIONS})")
+    print(f"Soft structures: {[c[0] for c in SOFT_STRUCTURE_CONDITIONS]}")
+    print(f"Soft biomes:     {[c[0] for c in SOFT_BIOME_CONDITIONS]} (need {MIN_SOFT_CONDITIONS} total soft)")
     print(f"Results → {RESULTS_FILE}")
     print()
 

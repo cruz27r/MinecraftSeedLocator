@@ -23,8 +23,21 @@ DARK_FOREST    = 29
 BADLANDS       = 37
 SNOWY_SLOPES   = 179   # NOTE: brief said 183 — wrong; correct is 179
 JAGGED_PEAKS   = 180   # NOTE: brief said 182 — wrong; correct is 180
+STONY_PEAKS    = 182
 MANGROVE_SWAMP = 184
 CHERRY_GROVE   = 185
+PALE_GARDEN    = 186
+SNOWY_PLAINS   = 12
+
+# Structure IDs (from cubiomes finders.h)
+DESERT_PYRAMID = 1
+JUNGLE_TEMPLE  = 2
+SWAMP_HUT      = 3
+VILLAGE        = 5
+MONUMENT       = 8
+MANSION        = 9
+ANCIENT_CITY   = 13
+TRIAL_CHAMBERS = 24
 
 # ---- ctypes signatures ----
 
@@ -49,6 +62,17 @@ _lib.cb_check_biomes.argtypes = [
     ctypes.c_int,                  # step
 ]
 
+_lib.cb_check_biomes_centered.restype  = ctypes.c_uint32
+_lib.cb_check_biomes_centered.argtypes = [
+    ctypes.c_void_p,
+    ctypes.POINTER(ctypes.c_int),  # biome_ids
+    ctypes.POINTER(ctypes.c_int),  # radii
+    ctypes.c_int,                  # count
+    ctypes.c_int,                  # step
+    ctypes.c_int,                  # center_x
+    ctypes.c_int,                  # center_z
+]
+
 _lib.cb_get_spawn.restype  = None
 _lib.cb_get_spawn.argtypes = [
     ctypes.c_void_p,
@@ -64,6 +88,18 @@ _lib.cb_find_village.argtypes = [
     ctypes.c_int,    # radius_blocks
     ctypes.POINTER(ctypes.c_int),  # out_x
     ctypes.POINTER(ctypes.c_int),  # out_z
+]
+
+_lib.cb_find_structures.restype  = ctypes.c_int
+_lib.cb_find_structures.argtypes = [
+    ctypes.c_void_p,
+    ctypes.c_int,    # mc
+    ctypes.c_uint64, # seed
+    ctypes.c_int,    # structure_type
+    ctypes.c_int,    # radius_blocks
+    ctypes.c_int,    # max_count
+    ctypes.POINTER(ctypes.c_int),  # out_xs
+    ctypes.POINTER(ctypes.c_int),  # out_zs
 ]
 
 _lib.cb_find_strongholds.restype  = ctypes.c_int
@@ -113,6 +149,22 @@ class Generator:
         arr_radii  = (ctypes.c_int * n)(*radii)
         return _lib.cb_check_biomes(self._handle, arr_biomes, arr_radii, n, step)
 
+    def check_biomes_centered(
+        self,
+        biome_ids: list[int],
+        radii: list[int],
+        center_x: int,
+        center_z: int,
+        step: int = 48,
+    ) -> int:
+        """Returns bitmask for biome_ids found within radii around a center point."""
+        n = len(biome_ids)
+        arr_biomes = (ctypes.c_int * n)(*biome_ids)
+        arr_radii  = (ctypes.c_int * n)(*radii)
+        return _lib.cb_check_biomes_centered(
+            self._handle, arr_biomes, arr_radii, n, step, center_x, center_z
+        )
+
     def find_village(self, seed: int, radius_blocks: int) -> tuple[int, int] | None:
         ox, oz = ctypes.c_int(), ctypes.c_int()
         found = _lib.cb_find_village(
@@ -127,4 +179,19 @@ class Generator:
         count = _lib.cb_find_strongholds(
             self._handle, self._mc, ctypes.c_uint64(seed),
             radius_blocks, max_count, xs, zs)
+        return [(xs[i], zs[i]) for i in range(count)]
+
+    def find_structures(
+        self,
+        structure_type: int,
+        seed: int,
+        radius_blocks: int,
+        max_count: int = 8,
+    ) -> list[tuple[int, int]]:
+        xs = (ctypes.c_int * max_count)()
+        zs = (ctypes.c_int * max_count)()
+        count = _lib.cb_find_structures(
+            self._handle, self._mc, ctypes.c_uint64(seed),
+            structure_type, radius_blocks, max_count, xs, zs
+        )
         return [(xs[i], zs[i]) for i in range(count)]
