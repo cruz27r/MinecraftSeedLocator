@@ -2,6 +2,5 @@ __pycache__/
 *.py[cod]
 
 libcubiomes_interface.dylib
-results.txt
 
 .DS_Store
